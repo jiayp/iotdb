@@ -59,7 +59,9 @@ jobs:
           cd distribution/target
           DIR="apache-iotdb-${VERSION}-all-bin"
           test -d "$DIR"
-          tar -czf "apache-iotdb-${VERSION}-all-bin.tar.gz" "$DIR"
+          # The maven assembly dir output is nested (DIR/DIR/...), so tar the inner directory to keep a single top-level folder.
+          test -d "$DIR/$DIR"
+          tar -czf "apache-iotdb-${VERSION}-all-bin.tar.gz" -C "$DIR" "$DIR"
           sha256sum "apache-iotdb-${VERSION}-all-bin.tar.gz" "apache-iotdb-${VERSION}-all-bin.zip" > SHA256SUMS.txt
           ls -lh apache-iotdb-${VERSION}-all-bin.tar.gz apache-iotdb-${VERSION}-all-bin.zip
           cat SHA256SUMS.txt
@@ -89,6 +91,8 @@ jobs:
           set -euo pipefail
           VERSION=1.3.6.1
           cd distribution/target
+          # Replace an existing release of the same tag so reruns publish the fresh assets.
+          gh release delete "v${VERSION}" --yes >/dev/null 2>&1 || true
           gh release create "v${VERSION}" \
             "apache-iotdb-${VERSION}-all-bin.tar.gz" \
             "apache-iotdb-${VERSION}-all-bin.zip" \

@@ -1,0 +1,101 @@
+# Build binary release packages for the custom 1.3.6.2 version.
+# Triggered by pushing the v1.3.6.2 tag (or manually via workflow_dispatch).
+
+name: Release 1.3.6.2
+
+on:
+  push:
+    tags:
+      - 'v1.3.6.2'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  MAVEN_OPTS: -Dhttp.keepAlive=false -Dmaven.wagon.http.pool=false -Dmaven.wagon.http.retryHandler.class=standard -Dmaven.wagon.http.retryHandler.count=3
+  MAVEN_ARGS: --batch-mode --no-transfer-progress
+
+jobs:
+  build-release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 8
+        uses: actions/setup-java@v4
+        with:
+          distribution: liberica
+          java-version: 8
+
+      - name: Cache Maven packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2
+          key: ${{ runner.os }}-m2-release-1.3.6.2-${{ hashFiles('**/pom.xml') }}
+          restore-keys: ${{ runner.os }}-m2-
+
+      - name: Build distribution
+        shell: bash
+        run: |
+          set -euo pipefail
+          mvn clean package -pl distribution -am \
+            -DskipTests \
+            -Dspotless.skip=true \
+            -Drat.skip=true \
+            -Dcheckstyle.skip=true \
+            -Dmaven.javadoc.skip=true \
+            -Dmdep.analyze.skip=true
+
+      - name: Package tarball and checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION=1.3.6.2
+          cd distribution/target
+          DIR="apache-iotdb-${VERSION}-all-bin"
+          test -d "$DIR"
+          # The maven assembly dir output is nested (DIR/DIR/...), so tar the inner directory to keep a single top-level folder.
+          test -d "$DIR/$DIR"
+          tar -czf "apache-iotdb-${VERSION}-all-bin.tar.gz" -C "$DIR" "$DIR"
+          sha256sum "apache-iotdb-${VERSION}-all-bin.tar.gz" "apache-iotdb-${VERSION}-all-bin.zip" > SHA256SUMS.txt
+          ls -lh apache-iotdb-${VERSION}-all-bin.tar.gz apache-iotdb-${VERSION}-all-bin.zip
+          cat SHA256SUMS.txt
+          tar -tzf "apache-iotdb-${VERSION}-all-bin.tar.gz" | head -n 5 || true
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: apache-iotdb-1.3.6.2
+          path: |
+            distribution/target/apache-iotdb-1.3.6.2-all-bin.tar.gz
+            distribution/target/apache-iotdb-1.3.6.2-all-bin.zip
+            distribution/target/apache-iotdb-1.3.6.2-datanode-bin.zip
+            distribution/target/apache-iotdb-1.3.6.2-confignode-bin.zip
+            distribution/target/apache-iotdb-1.3.6.2-cli-bin.zip
+            distribution/target/SHA256SUMS.txt
+          retention-days: 30
+          if-no-files-found: error
+
+      - name: Create GitHub Release
+        if: startsWith(github.ref, 'refs/tags/')
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION=1.3.6.2
+          cd distribution/target
+          # Replace an existing release of the same tag so reruns publish the fresh assets.
+          gh release delete "v${VERSION}" --yes >/dev/null 2>&1 || true
+          gh release create "v${VERSION}" \
+            "apache-iotdb-${VERSION}-all-bin.tar.gz" \
+            "apache-iotdb-${VERSION}-all-bin.zip" \
+            SHA256SUMS.txt \
+            --title "Apache IoTDB ${VERSION} (custom build)" \
+            --notes "Custom build based on Apache IoTDB 1.3.6, including the template mount lookup fix (template-scan fast path and root mount point handling) and the aligned single-measurement scan fix (avoid infinite loop when the query time window has no value of the queried measurement). Built on GitHub Actions with JDK 8."

@@ -373,6 +373,16 @@ public class SeriesScanUtil implements Accountable {
       return;
     }
 
+    // Same as filterFirstTimeSeriesMetadata(): for an aligned series that only queries one
+    // measurement, getStatistics() returns the statistics of that measurement rather than the
+    // time column. Skip chunks that have no value of the queried measurement in the query time
+    // range, otherwise hasNextChunk() keeps returning true while hasNextPage() cannot unpack
+    // firstChunkMetadata.
+    if (statsOutOfSatisfiedTimeRange(firstChunkMetadata.getStatistics())) {
+      skipCurrentChunk();
+      return;
+    }
+
     if (currentChunkOverlapped() || firstChunkMetadata.isModified()) {
       return;
     }
